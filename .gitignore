@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# virtual env
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# data
+data/*
+!data/README.md
+!data/cells
+data/cells/*
+!data/cells/MLData001.mat
+
+# training and logs
+logs_and_weights/
+
+# system
+.DS_Store
+.idea/
+.vscode/
