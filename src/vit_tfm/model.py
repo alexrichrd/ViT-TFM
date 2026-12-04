@@ -1,12 +1,15 @@
+"""
+Implementation of Vision Transformer classes.
+Largely based on https://pypi.org/project/timm/0.3.3/.
+"""
+
 import math
+
 import torch
-import torch.nn as nn
+from torch import nn
 
 
-# Implementation of Vision Transformer modules. Largely based on https://pypi.org/project/timm/0.3.3/.
-
-
-def drop_path(x, drop_p=0., training=False):
+def drop_path(x, drop_p=0.0, training=False):
     """
     Stochastic depth: Drop paths per sample (when applied in main path of residual blocks.)
     Parameters
@@ -22,12 +25,12 @@ def drop_path(x, drop_p=0., training=False):
     torch.Tensor
         Shape `(n_samples, 2, dspl_size, dspl_size)`
     """
-    if drop_p == 0. or not training:
+    if drop_p == 0.0 or not training:
         return x
     keep_prob = 1 - drop_p
     shape = (x.shape[0],) + (1,) * (x.ndim - 1)
     random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
-    if keep_prob > 0.:
+    if keep_prob > 0.0:
         random_tensor.div_(keep_prob)
 
     return x * random_tensor
@@ -45,7 +48,8 @@ class DropPath(nn.Module):
     drop_p : float
         Probability to drop sample from batch, thereby mimicking stochastic depth.
     """
-    def __init__(self, drop_p=0.):
+
+    def __init__(self, drop_p=0.0):
         super().__init__()
         self.drop_p = drop_p
 
@@ -70,12 +74,18 @@ class PatchEmbed(nn.Module):
     proj : nn.Conv2d
         Convolutional layer to perform both the splitting into patches and their embedding.
     """
-    def __init__(self, dspl_size=104, patch_size=8, embed_dim=2*104):
+
+    def __init__(self, dspl_size=104, patch_size=8, embed_dim=2 * 104):
         super().__init__()
         self.dspl_size = dspl_size
         self.patch_size = patch_size
         self.n_patches = (dspl_size // patch_size) ** 2
-        self.proj = nn.Conv2d(in_channels=2, out_channels=embed_dim, kernel_size=patch_size, stride=patch_size)
+        self.proj = nn.Conv2d(
+            in_channels=2,
+            out_channels=embed_dim,
+            kernel_size=patch_size,
+            stride=patch_size,
+        )
 
     def forward(self, x):
         """
@@ -122,12 +132,13 @@ class Attention(nn.Module):
     attn_drop, proj_drop : nn.Dropout
         Dropout layers.
     """
+
     def __init__(self, dim, n_heads, qkv_bias, attn_p, proj_p):
         super().__init__()
         self.n_heads = n_heads
         self.dim = dim
         self.head_dim = dim // n_heads
-        self.scale = self.head_dim ** -0.5
+        self.scale = self.head_dim**-0.5
         self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
         self.attn_drop = nn.Dropout(attn_p)
         self.proj = nn.Linear(dim, dim)
@@ -162,7 +173,9 @@ class Attention(nn.Module):
         attn = self.attn_drop(attn)
 
         weighted_avg = attn @ v  # (n_samples, n_heads, n_patches, head_dim)
-        weighted_avg = weighted_avg.transpose(1, 2)  # (n_samples, n_patches, n_heads head_dim)
+        weighted_avg = weighted_avg.transpose(
+            1, 2
+        )  # (n_samples, n_patches, n_heads head_dim)
         weighted_avg = weighted_avg.flatten(2)  # (n_samples, n_patches, dim)
         x = self.proj(weighted_avg)  # (n_samples, n_patches, dim)
         x = self.proj_drop(x)  # (n_samples, n_patches, dim)
@@ -194,7 +207,8 @@ class MLP(nn.Module):
     drop : nn.Droput
         Dropout layer.
     """
-    def __init__(self, in_features, hidden_features, out_features, p=0.):
+
+    def __init__(self, in_features, hidden_features, out_features, p=0.0):
         super().__init__()
         self.fc1 = nn.Linear(in_features, hidden_features)
         self.act = nn.GELU()
@@ -246,14 +260,19 @@ class Block(nn.Module):
     mlp : MLP
         MLP module.
     """
+
     def __init__(self, dim, n_heads, mlp_ratio, qkv_bias, p, attn_p, drop_path):
         super().__init__()
         self.norm1 = nn.LayerNorm(dim, eps=1e-7)
-        self.attn = Attention(dim, n_heads=n_heads, qkv_bias=qkv_bias, attn_p=attn_p, proj_p=p)
+        self.attn = Attention(
+            dim, n_heads=n_heads, qkv_bias=qkv_bias, attn_p=attn_p, proj_p=p
+        )
         self.norm2 = nn.LayerNorm(dim, eps=1e-7)
         hidden_features = int(dim * mlp_ratio)
-        self.mlp = MLP(in_features=dim, hidden_features=hidden_features, out_features=dim)
-        self.drop_path = DropPath(drop_path) if drop_path > 0. else nn.Identity()
+        self.mlp = MLP(
+            in_features=dim, hidden_features=hidden_features, out_features=dim
+        )
+        self.drop_path = DropPath(drop_path) if drop_path > 0.0 else nn.Identity()
 
     def forward(self, x, return_attention=False):
         """
@@ -284,20 +303,29 @@ class RecTracHead(nn.Module):
         super().__init__()
 
         self.apply(self._init_weights)
-        self.convTrans1 = nn.ConvTranspose2d(in_dim, 64, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans1 = nn.ConvTranspose2d(
+            in_dim, 64, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
         self.GeLu1 = nn.GELU()
-        self.convTrans2 = nn.ConvTranspose2d(64, 32, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans2 = nn.ConvTranspose2d(
+            64, 32, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
         self.GeLu2 = nn.GELU()
-        self.convTrans3 = nn.ConvTranspose2d(32, 2, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans3 = nn.ConvTranspose2d(
+            32, 2, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
 
     def _init_weights(self, m):
         if isinstance(m, nn.Linear):
             torch.nn.init.xavier_normal_(m.weight)
             if isinstance(m, nn.Linear) and m.bias is not None:
                 nn.init.constant_(m.bias, 0)
+
     def forward(self, x):
         x_rec = x.transpose(1, 2)
-        out_sz = tuple((int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2]))))
+        out_sz = tuple(
+            (int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2])))
+        )
         x_rec = self.convTrans1(x_rec.unflatten(2, out_sz))
         x_rec = self.GeLu1(x_rec)
         x_rec = self.convTrans2(x_rec)
@@ -312,11 +340,17 @@ class RecTracHeadProb(nn.Module):
         super().__init__()
 
         self.apply(self._init_weights)
-        self.convTrans1 = nn.ConvTranspose2d(in_dim, 64, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans1 = nn.ConvTranspose2d(
+            in_dim, 64, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
         self.GeLu1 = nn.GELU()
-        self.convTrans2 = nn.ConvTranspose2d(64, 32, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans2 = nn.ConvTranspose2d(
+            64, 32, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
         self.GeLu2 = nn.GELU()
-        self.convTrans3 = nn.ConvTranspose2d(32, 4, kernel_size=3, stride=2, padding=1, output_padding=1)
+        self.convTrans3 = nn.ConvTranspose2d(
+            32, 4, kernel_size=3, stride=2, padding=1, output_padding=1
+        )
         self.SoftPlus = nn.Softplus()
 
     def _init_weights(self, m):
@@ -324,9 +358,12 @@ class RecTracHeadProb(nn.Module):
             torch.nn.init.xavier_normal_(m.weight)
             if isinstance(m, nn.Linear) and m.bias is not None:
                 nn.init.constant_(m.bias, 0)
+
     def forward(self, x):
         x_rec = x.transpose(1, 2)
-        out_sz = tuple((int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2]))))
+        out_sz = tuple(
+            (int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2])))
+        )
         x_rec = self.convTrans1(x_rec.unflatten(2, out_sz))
         x_rec = self.GeLu1(x_rec)
         x_rec = self.convTrans2(x_rec)
@@ -370,24 +407,29 @@ class VisionTransformer(nn.Module):
     norm : nn.LayerNorm
         Layer normalization.
     """
+
     def __init__(
-            self,
-            dspl_size,
-            patch_size,
-            embed_dim,
-            depth,
-            n_heads,
-            mlp_ratio,
-            qkv_bias,
-            p,
-            attn_p,
-            drop_path,
+        self,
+        dspl_size,
+        patch_size,
+        embed_dim,
+        depth,
+        n_heads,
+        mlp_ratio,
+        qkv_bias,
+        p,
+        attn_p,
+        drop_path,
     ):
         super().__init__()
         self.patch_embed = PatchEmbed(dspl_size, patch_size, embed_dim)
-        self.pos_embed = nn.Parameter(torch.zeros(1, self.patch_embed.n_patches, embed_dim))
+        self.pos_embed = nn.Parameter(
+            torch.zeros(1, self.patch_embed.n_patches, embed_dim)
+        )
         self.pos_drop = nn.Dropout(p)
-        dpr = [x.item() for x in torch.linspace(0, drop_path, depth)]  # stochastic depth decay rule
+        dpr = [
+            x.item() for x in torch.linspace(0, drop_path, depth)
+        ]  # stochastic depth decay rule
         self.blocks = nn.ModuleList(
             [
                 Block(
@@ -397,7 +439,7 @@ class VisionTransformer(nn.Module):
                     qkv_bias=qkv_bias,
                     p=p,
                     attn_p=attn_p,
-                    drop_path=dpr[i]
+                    drop_path=dpr[i],
                 )
                 for i in range(depth)
             ]
@@ -489,24 +531,29 @@ class VisionTransformerProb(nn.Module):
     norm : nn.LayerNorm
         Layer normalization.
     """
+
     def __init__(
-            self,
-            dspl_size=104,
-            patch_size=8,
-            embed_dim=2*104,
-            depth=12,
-            n_heads=12,
-            mlp_ratio=4.,
-            qkv_bias=False,
-            p=0.05,
-            attn_p=0,
-            drop_path=0.,
+        self,
+        dspl_size=104,
+        patch_size=8,
+        embed_dim=2 * 104,
+        depth=12,
+        n_heads=12,
+        mlp_ratio=4.0,
+        qkv_bias=False,
+        p=0.05,
+        attn_p=0,
+        drop_path=0.0,
     ):
         super().__init__()
         self.patch_embed = PatchEmbed(dspl_size, patch_size, embed_dim)
-        self.pos_embed = nn.Parameter(torch.zeros(1, self.patch_embed.n_patches, embed_dim))
+        self.pos_embed = nn.Parameter(
+            torch.zeros(1, self.patch_embed.n_patches, embed_dim)
+        )
         self.pos_drop = nn.Dropout(p)
-        dpr = [x.item() for x in torch.linspace(0, drop_path, depth)]  # stochastic depth decay rule
+        dpr = [
+            x.item() for x in torch.linspace(0, drop_path, depth)
+        ]  # stochastic depth decay rule
         self.blocks = nn.ModuleList(
             [
                 Block(
@@ -516,7 +563,7 @@ class VisionTransformerProb(nn.Module):
                     qkv_bias=qkv_bias,
                     p=p,
                     attn_p=attn_p,
-                    drop_path=dpr[i]
+                    drop_path=dpr[i],
                 )
                 for i in range(depth)
             ]
