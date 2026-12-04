@@ -122,8 +122,7 @@ def execute():
         3,
         1,
     )
-    del trac_train_sets
-    Y_train = torch.from_numpy(trac_train_sets).float()
+    Y_train = torch.from_numpy(trac_train_full).float()
     del trac_train_sets
     train_dataset = TensorDataset(X_train.float(), Y_train)
     del X_train, Y_train
@@ -177,7 +176,7 @@ def execute():
 
     dataloader_kwargs = {
         "num_workers": args.num_workers,
-        "pin_memory": args.use_cuda,
+        "pin_memory": args.use_cuda and torch.cuda.is_available(),
         "shuffle": True,
     }
     dataloaders = {
@@ -204,7 +203,7 @@ def execute():
     print(f"Number of model parameters to optimize: {n_params}")
 
     # Specify device
-    if args.use_cuda:
+    if args.use_cuda and torch.cuda.is_available():
         device = torch.device("cuda")
     else:
         device = torch.device("cpu")
