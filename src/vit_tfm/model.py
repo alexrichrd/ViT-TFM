@@ -456,14 +456,6 @@ class VisionTransformer(nn.Module):
                 nn.init.constant_(m.bias, 0)
                 nn.init.constant_(m.weight, 1.0)
 
-    def forward(self, x):
-        x = self.mlp(x)
-        x_rec = x.transpose(1, 2)
-        out_sz = tuple((int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2]))))
-        x_rec = self.convTrans(x_rec.unflatten(2, out_sz))
-
-        return x_rec
-
 
 class VisionTransformerProb(nn.Module):
     """
