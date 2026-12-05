@@ -323,9 +323,7 @@ class RecTracHead(nn.Module):
 
     def forward(self, x):
         x_rec = x.transpose(1, 2)
-        out_sz = tuple(
-            (int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2])))
-        )
+        out_sz = int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2]))
         x_rec = self.convTrans1(x_rec.unflatten(2, out_sz))
         x_rec = self.GeLu1(x_rec)
         x_rec = self.convTrans2(x_rec)
@@ -361,16 +359,14 @@ class RecTracHeadProb(nn.Module):
 
     def forward(self, x):
         x_rec = x.transpose(1, 2)
-        out_sz = tuple(
-            (int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2])))
-        )
+        out_sz = int(math.sqrt(x_rec.size()[2])), int(math.sqrt(x_rec.size()[2]))
         x_rec = self.convTrans1(x_rec.unflatten(2, out_sz))
         x_rec = self.GeLu1(x_rec)
         x_rec = self.convTrans2(x_rec)
         x_rec = self.GeLu2(x_rec)
         x_rec = self.convTrans3(x_rec)
         vars = self.SoftPlus(x_rec[:, 2:])
-        x_rec = torch.cat((x_rec[:, 0:2], self.SoftPlus(x_rec[:, 2:])), dim=1)
+        x_rec = torch.cat((x_rec[:, 0:2], vars), dim=1)
 
         return x_rec
 
@@ -542,7 +538,7 @@ class VisionTransformerProb(nn.Module):
         mlp_ratio=4.0,
         qkv_bias=False,
         p=0.05,
-        attn_p=0,
+        attn_p=0.0,
         drop_path=0.0,
     ):
         super().__init__()
