@@ -10,6 +10,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from vit_tfm.data import load_data
+from vit_tfm.losses import BetaNLLLoss
 from vit_tfm.model import VisionTransformerProb
 
 
@@ -105,6 +106,7 @@ def execute():
 
     # Loss and optimizer
     loss = torch.nn.GaussianNLLLoss()
+    beta_nll_loss = BetaNLLLoss(beta=0.45)
     optimizer = torch.optim.AdamW(
         vit_model.parameters(), lr=args.lr, weight_decay=args.weight_decay, amsgrad=True
     )
@@ -137,6 +139,7 @@ def execute():
     fit(
         vit_model,
         loss,
+        beta_nll_loss,
         dataloaders,
         optimizer,
         device,
@@ -156,6 +159,7 @@ def execute():
 def fit(
     model,
     loss_fn,
+    beta_nll_loss_fn,
     dataloaders,
     optimizer,
     device,
@@ -184,6 +188,7 @@ def fit(
         train_nll, train_mse = run_epoch(
             model,
             loss_fn,
+            beta_nll_loss_fn,
             dataloaders["train"],
             device,
             epoch + global_step,
@@ -193,6 +198,7 @@ def fit(
         val_nll, val_mse = run_epoch(
             model,
             loss_fn,
+            beta_nll_loss_fn,
             dataloaders["val"],
             device,
             epoch + global_step,
@@ -252,7 +258,15 @@ def fit(
 
 
 def run_epoch(
-    model, loss_fn, dataloader, device, epoch, optimizer, train, iters_to_accumulate=1
+    model,
+    loss_fn,
+    beta_nll_loss_fn,
+    dataloader,
+    device,
+    epoch,
+    optimizer,
+    train,
+    iters_to_accumulate=1,
 ):
     # Set model to training mode
     epoch_loss = 0.0
@@ -275,8 +289,8 @@ def run_epoch(
                         device_type="cuda", dtype=torch.float16, enabled=True
                     ):
                         output = model(xb)
-                        loss = beta_nll_loss(
-                            output[:, 0:2], output[:, 2:], yb[:, 0:2], 0.45
+                        loss = beta_nll_loss_fn(
+                            output[:, 0:2], output[:, 2:], yb[:, 0:2]
                         )
                         gaussian_loss = loss_fn(
                             output[:, 0:2], yb[:, 0:2], output[:, 2:]
@@ -316,8 +330,8 @@ def run_epoch(
 
                     with torch.autocast(device_type="cpu", enabled=True):
                         output = model(xb)
-                        loss = beta_nll_loss(
-                            output[:, 0:2], output[:, 2:], yb[:, 0:2], 0.45
+                        loss = beta_nll_loss_fn(
+                            output[:, 0:2], output[:, 2:], yb[:, 0:2]
                         )
 
                     # Gradient clipping.
@@ -361,25 +375,6 @@ def run_epoch(
             sleep(0.01)
 
     return epoch_loss, epoch_mean_squared_error
-
-
-def beta_nll_loss(mean, variance, target, beta=0.5):
-    """Implementation of beta-NLL as in https://github.com/martius-lab/beta-nll
-
-    :param mean: Predicted mean of shape B x D
-    :param variance: Predicted variance of shape B x D
-    :param target: Target of shape B x D
-    :param beta: Parameter from range [0, 1] controlling relative
-        weighting between data points, where `0` corresponds to
-        high weight on low error points and `1` to an equal weighting.
-    :returns: Loss per batch element of shape B
-    """
-    loss = 0.5 * ((target - mean) ** 2 / variance + variance.log())
-
-    if beta > 0:
-        loss = loss * (variance.detach() ** beta)
-
-    return torch.mean(loss)
 
 
 if __name__ == "__main__":
