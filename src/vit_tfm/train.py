@@ -10,12 +10,83 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from vit_tfm.data import load_data
-from vit_tfm.model import VisionTransformer
+from vit_tfm.losses import BetaNLLLoss
+from vit_tfm.model import VisionTransformer, VisionTransformerProb
+
+# Everything that differs between the VisionTransformer and VisionTransformerProb
+MODEL_SETTINGS = {
+    "vit": {
+        "model_class": VisionTransformer,
+        "name": "ViT",
+        "p": 0.01,
+        "attn_p": 0.01,
+        "lr": 1e-4,
+        "max_norm": 0.9,
+        # the reported loss is the MSE
+        "metric": "loss",
+        "report_mse": False,
+        "scalars": {
+            "train_loss": "train_loss",
+            "val_loss": "val_loss",
+            "loss/train": "train_loss",
+            "loss/validation": "val_loss",
+        },
+        "step_tag": "train_loss",
+        "layout": {"Plot": {"loss": ["Multiline", ["loss/train", "loss/validation"]]}},
+    },
+    "prob": {
+        "model_class": VisionTransformerProb,
+        "name": "Prob-ViT",
+        "p": 0.1,
+        "attn_p": 0.1,
+        "lr": 1e-3,
+        "max_norm": 2.0,
+        # the reported loss is the Gaussian NLL
+        "metric": "nll",
+        "report_mse": True,
+        "scalars": {
+            "train_GNLL": "train_loss",
+            "train_MSE": "train_mse",
+            "val_GNLL": "val_loss",
+            "val_MSE": "val_mse",
+            "NLL/train": "train_loss",
+            "NLL/val": "val_loss",
+        },
+        "step_tag": "train_GNLL",
+        "layout": {"Plot": {"NLL": ["Multiline", ["NLL/train", "NLL/val"]]}},
+    },
+}
+
+
+def build_losses(model_name):
+    """Return the loss that is minimized and the loss that is reported."""
+    if model_name == "vit":
+        mse = torch.nn.MSELoss()
+        return mse, mse
+
+    beta_nll = BetaNLLLoss(beta=0.45)
+    gaussian_nll = torch.nn.GaussianNLLLoss()
+
+    def train_loss_fn(output, target):
+        return beta_nll(output[:, 0:2], output[:, 2:], target)
+
+    def eval_loss_fn(output, target):
+        return gaussian_nll(output[:, 0:2], target, output[:, 2:])
+
+    return train_loss_fn, eval_loss_fn
 
 
 def execute():
-    # Training settings
     parser = argparse.ArgumentParser(description="TFM-ViT")
+    # Model choice
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="vit",
+        choices=list(MODEL_SETTINGS),
+        help="Model to train: 'vit' (MSE) or 'prob' (mean and variance, beta-NLL).",
+    )
+    # Training settings
     parser.add_argument(
         "--noise_percentage",
         type=float,
@@ -34,7 +105,10 @@ def execute():
     )
     # Optimizer settings
     parser.add_argument(
-        "--lr", type=float, default=0.0001, help="initial learning rate"
+        "--lr",
+        type=float,
+        default=None,
+        help="initial learning rate (default: 1e-4 for vit, 1e-3 for prob)",
     )
     parser.add_argument(
         "--weight_decay", type=float, default=0.0005, help="initial learning rate"
@@ -74,6 +148,7 @@ def execute():
     )
 
     args = parser.parse_args()
+    settings = MODEL_SETTINGS[args.model]
 
     # Set seeds
     torch.manual_seed(args.seed)
@@ -86,7 +161,7 @@ def execute():
     dataloaders = load_data(args)
 
     # Create model
-    vit_model = VisionTransformer(
+    model = settings["model_class"](
         dspl_size=104,
         patch_size=8,
         embed_dim=128,
@@ -94,12 +169,12 @@ def execute():
         n_heads=4,
         mlp_ratio=1.0,
         qkv_bias=False,
-        p=0.01,
-        attn_p=0.01,
+        p=settings["p"],
+        attn_p=settings["attn_p"],
         drop_path=0.0,
     ).float()
 
-    n_params = sum(p.numel() for p in vit_model.parameters() if p.requires_grad)
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"Number of model parameters to optimize: {n_params}")
 
     # Specify device
@@ -110,37 +185,40 @@ def execute():
     print(f"Running on device: {device}")
 
     # Loss and optimizer
-    loss = torch.nn.MSELoss()
+    train_loss_fn, eval_loss_fn = build_losses(args.model)
     optimizer = torch.optim.AdamW(
-        vit_model.parameters(), lr=args.lr, weight_decay=args.weight_decay, amsgrad=True
+        model.parameters(),
+        lr=args.lr if args.lr is not None else settings["lr"],
+        weight_decay=args.weight_decay,
+        amsgrad=True,
     )
     scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=250, gamma=0.1)
-    layout = {
-        "Plot": {"loss": ["Multiline", ["loss/train", "loss/validation"]]},
-    }
+    layout = settings["layout"]
 
     if args.continue_training:
         NAME = ""
         writer = SummaryWriter(log_dir=f"logs_and_weights/{NAME}")
         writer.add_custom_scalars(layout)
         checkpoint = torch.load(f"logs_and_weights/{NAME}/{NAME}.pth")
-        vit_model.load_state_dict(checkpoint["final_model_weights"], strict=True)
-        vit_model.to(device)
+        model.load_state_dict(checkpoint["final_model_weights"], strict=True)
+        model.to(device)
         optimizer.load_state_dict(checkpoint["final_optimizer_state_dict"])
         event_acc = EventAccumulator(f"logs_and_weights/{NAME}")
         event_acc.Reload()
-        global_step = event_acc.Scalars(tag="train_loss")[-1].step
+        global_step = event_acc.Scalars(tag=settings["step_tag"])[-1].step
 
     else:
-        NAME = f"ViT_{datetime.now():%Y-%b-%d %H:%M:%S}"
+        NAME = f"{settings['name']}_{datetime.now():%Y-%b-%d %H:%M:%S}"
         writer = SummaryWriter(log_dir=f"logs_and_weights/{NAME}")
         writer.add_custom_scalars(layout)
         global_step = 0
         checkpoint = None
 
     fit(
-        vit_model,
-        loss,
+        model,
+        settings,
+        train_loss_fn,
+        eval_loss_fn,
         dataloaders,
         optimizer,
         device,
@@ -159,7 +237,9 @@ def execute():
 
 def fit(
     model,
-    loss_fn,
+    settings,
+    train_loss_fn,
+    eval_loss_fn,
     dataloaders,
     optimizer,
     device,
@@ -171,69 +251,79 @@ def fit(
     checkpoint=None,
     scheduler=None,
 ):
+    metric = settings["metric"]
+    best_key = f"best_val_{metric}"
+
     if checkpoint is not None:
-        best_val_loss = checkpoint["best_val_loss"]
+        best_val = checkpoint[best_key]
         best_epoch = checkpoint["best_epoch"]
         best_model_weights = checkpoint["best_model_weights"]
     else:
-        best_val_loss = np.inf
+        best_val = np.inf
         best_epoch = 0
         best_model_weights = None
 
     model.to(device)
-    example_input, example_value = next(iter(dataloaders["train"]))
+    example_input, _ = next(iter(dataloaders["train"]))
     writer.add_graph(model, example_input.to(device))
 
     for epoch in range(1, max_epochs + 1):
-        train_loss = run_epoch(
+        train_loss, train_mse = run_epoch(
             model,
-            loss_fn,
+            train_loss_fn,
+            eval_loss_fn,
+            settings["max_norm"],
             dataloaders["train"],
             device,
             epoch + global_step,
             optimizer,
             train=True,
-            iters_to_accumulate=1,
         )
-        val_loss = run_epoch(
+        val_loss, val_mse = run_epoch(
             model,
-            loss_fn,
+            train_loss_fn,
+            eval_loss_fn,
+            settings["max_norm"],
             dataloaders["val"],
             device,
             epoch + global_step,
             optimizer=None,
             train=False,
-            iters_to_accumulate=1,
         )
         if scheduler is not None:
             print(f"Learning rate: {scheduler.get_last_lr()}")
             scheduler.step()
 
-        writer.add_scalar("train_loss", train_loss, epoch + global_step)
-        writer.add_scalar("val_loss", val_loss, epoch + global_step)
-        writer.add_scalar("loss/train", train_loss, epoch + global_step)
-        writer.add_scalar("loss/validation", val_loss, epoch + global_step)
+        quantities = {
+            "train_loss": train_loss,
+            "train_mse": train_mse,
+            "val_loss": val_loss,
+            "val_mse": val_mse,
+        }
+        for tag, quantity in settings["scalars"].items():
+            writer.add_scalar(tag, quantities[quantity], epoch + global_step)
 
         # Save best weights.
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
+        if val_loss < best_val:
+            best_val = val_loss
             best_epoch = epoch + global_step
             best_model_weights = model.state_dict()
 
+        report = [f"train {metric}: {np.round(train_loss, 12)}"]
+        if settings["report_mse"]:
+            report.append(f"train mse: {np.round(train_mse, 12)}")
+        report.append(f"val {metric}: {np.round(val_loss, 12)}")
+        if settings["report_mse"]:
+            report.append(f"val mse: {np.round(val_mse, 12)}")
+        report += [
+            f"best_val_{metric}: {np.round(best_val, 12)}",
+            f"epoch: {epoch + global_step}, best_epoch: {best_epoch}",
+            f"current patience: {patience - ((epoch + global_step) - best_epoch)}",
+        ]
         print(
             "\n"
             f"Epoch: {epoch + global_step}/{max_epochs + global_step}"
-            "\n"
-            f"train loss: {np.round(train_loss, 12)}"
-            "\n"
-            f"val loss: {np.round(val_loss, 12)}"
-            "\n"
-            f"best_val_loss: {np.round(best_val_loss, 12)}"
-            "\n"
-            f"epoch: {epoch + global_step}, best_epoch: {best_epoch}"
-            "\n"
-            f"current patience: {patience - ((epoch + global_step) - best_epoch)}"
-            "\n"
+            "\n" + "\n".join(report) + "\n"
         )
 
         # Early stopping.
@@ -242,7 +332,7 @@ def fit(
 
         torch.save(
             {
-                "best_val_loss": best_val_loss,
+                best_key: best_val,
                 "best_epoch": best_epoch,
                 "best_model_weights": best_model_weights,
                 "final_model_weights": model.state_dict(),
@@ -253,17 +343,29 @@ def fit(
 
 
 def run_epoch(
-    model, loss_fn, dataloader, device, epoch, optimizer, train, iters_to_accumulate=1
+    model,
+    train_loss_fn,
+    eval_loss_fn,
+    max_norm,
+    dataloader,
+    device,
+    epoch,
+    optimizer,
+    train,
+    iters_to_accumulate=1,
 ):
-    # Set model to training mode
+    """Run one epoch and return the mean reported loss and the mean MSE."""
     epoch_loss = 0.0
+    epoch_mean_squared_error = 0.0
+    mse = torch.nn.MSELoss()
 
     if train:
+        # Set model to training mode
         model.train()
 
         if str(device) == "cuda":
             print("using cuda")
-            scaler = torch.cuda.amp.GradScaler(enabled=True)
+            scaler = torch.amp.GradScaler(device="cuda", enabled=True)
             with tqdm(dataloader, unit="batch") as tepoch:
                 for i, (xb, yb) in enumerate(tepoch):
                     tepoch.set_description(f"Epoch {epoch}")
@@ -274,7 +376,9 @@ def run_epoch(
                         device_type="cuda", dtype=torch.float16, enabled=True
                     ):
                         output = model(xb)
-                        loss = loss_fn(output, yb[:, 0:2])
+                        loss = train_loss_fn(output, yb[:, 0:2])
+                        reported_loss = eval_loss_fn(output, yb[:, 0:2])
+                        mean_squared_error = mse(output[:, 0:2], yb[:, 0:2])
                         loss = loss / iters_to_accumulate
 
                     # Accumulates scaled gradients.
@@ -284,16 +388,18 @@ def run_epoch(
                         # Gradient clipping.
                         scaler.unscale_(optimizer)
                         torch.nn.utils.clip_grad_norm_(
-                            model.parameters(), max_norm=0.9, norm_type=2
+                            model.parameters(), max_norm=max_norm, norm_type=2
                         )
                         scaler.step(optimizer)
                         scaler.update()
                         optimizer.zero_grad(set_to_none=True)
 
                     # statistics
-                    epoch_loss += loss.item() * xb.size(0)
+                    epoch_loss += reported_loss.item() * xb.size(0)
+                    epoch_mean_squared_error += mean_squared_error.item() * xb.size(0)
 
                 epoch_loss /= len(dataloader.sampler)
+                epoch_mean_squared_error /= len(dataloader.sampler)
                 tepoch.set_postfix(loss=epoch_loss)
                 sleep(0.01)
         else:
@@ -307,20 +413,24 @@ def run_epoch(
 
                     with torch.autocast(device_type="cpu", enabled=True):
                         output = model(xb)
-                        loss = loss_fn(output, yb[:, 0:2])
+                        loss = train_loss_fn(output, yb[:, 0:2])
+                        reported_loss = eval_loss_fn(output, yb[:, 0:2])
+                        mean_squared_error = mse(output[:, 0:2], yb[:, 0:2])
 
                     # Gradient clipping.
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(
-                        model.parameters(), max_norm=0.9, norm_type=2
+                        model.parameters(), max_norm=max_norm, norm_type=2
                     )
                     optimizer.step()
                     optimizer.zero_grad(set_to_none=True)
 
                     # statistics
-                    epoch_loss += loss.item() * xb.size(0)
+                    epoch_loss += reported_loss.item() * xb.size(0)
+                    epoch_mean_squared_error += mean_squared_error.item() * xb.size(0)
 
                 epoch_loss /= len(dataloader.sampler)
+                epoch_mean_squared_error /= len(dataloader.sampler)
                 tepoch.set_postfix(loss=epoch_loss)
                 sleep(0.01)
 
@@ -337,16 +447,19 @@ def run_epoch(
                 # forward
                 with torch.set_grad_enabled(train):
                     output = model(xb, return_attention=False)
-                    loss = loss_fn(output, yb[:, 0:2])
+                    reported_loss = eval_loss_fn(output, yb[:, 0:2])
+                    mean_squared_error = mse(output[:, 0:2], yb[:, 0:2])
 
                 # statistics
-                epoch_loss += loss.item() * xb.size(0)
+                epoch_loss += reported_loss.item() * xb.size(0)
+                epoch_mean_squared_error += mean_squared_error.item() * xb.size(0)
 
             epoch_loss /= len(dataloader.sampler)
+            epoch_mean_squared_error /= len(dataloader.sampler)
             tepoch.set_postfix(loss=epoch_loss)
             sleep(0.01)
 
-    return epoch_loss
+    return epoch_loss, epoch_mean_squared_error
 
 
 if __name__ == "__main__":
