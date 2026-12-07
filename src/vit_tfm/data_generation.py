@@ -1,5 +1,12 @@
+"""
+# This is the implementation of the data-generating process given in https://gitlab.tu-dortmund.de/cmt/kierfeld/mltfm.
+# The code has been modified to parallelize the time-consuming sampling procedure.
+"""
+
+import argparse
 import multiprocessing as mp
 import os
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -7,9 +14,6 @@ import pandas as pd
 import tables
 from scipy.special import ellipe, ellipk
 from tqdm import tqdm
-
-# This is the implementation of the data-generating process given in https://gitlab.tu-dortmund.de/cmt/kierfeld/mltfm.
-# The code has been modified to parallelize the time-consuming sampling procedure.
 
 
 def cart2pol(x, y):
@@ -33,9 +37,10 @@ class EventGenerator:
         self.params = params
         self.displacement_mesh = self.generate_mesh(0, 1, 0, 1, params["resolutionX"])
         self.force_mesh = self.generate_mesh(0, 1, 0, 1, params["resolutionY"])
-        self.E = 10000
+        self.E = 1000
         self.f_res = 1 / (self.params["resolutionY"] - 1)
         self.num_generator = params["num_generator"]
+        self.out_dir = params["out_dir"]
 
     def generate_mesh(self, left, right, front, back, resolution):
         X, Y = np.meshgrid(
@@ -121,7 +126,7 @@ class EventGenerator:
     def generate(self, event_num):
         atom = tables.Float64Atom()
         f_data_disp = tables.open_file(
-            f"/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/dspl_{self.num_generator}.h5",
+            f"{self.out_dir}/dspl_{self.num_generator}.h5",
             mode="w",
         )
 
@@ -132,7 +137,7 @@ class EventGenerator:
             (0, self.params["resolutionX"], self.params["resolutionY"], 2),
         )
         f_data_forces = tables.open_file(
-            f"/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/trac_{self.num_generator}.h5",
+            f"{self.out_dir}/trac_{self.num_generator}.h5",
             mode="w",
         )
         self.data_forces = f_data_forces.create_earray(
@@ -233,18 +238,6 @@ class AnalyticalEventGenerator(EventGenerator):
                         self.analytical(
                             self.displacement_mesh[i][j] + trafo, force, row.radius
                         )
-                        if self.analytical(
-                            self.displacement_mesh[i][j] + trafo, force, row.radius
-                        )
-                        is not np.nan
-                        else self.analytical(
-                            self.displacement_mesh[i][
-                                (j - 1) % len(self.displacement_mesh[i])
-                            ]
-                            + trafo,
-                            force,
-                            row.radius,
-                        )
                         for j in range(len(self.displacement_mesh[i]))
                     ]
                     for i in range(len(self.displacement_mesh))
@@ -253,112 +246,109 @@ class AnalyticalEventGenerator(EventGenerator):
         return displacement
 
 
-def start_data_generator(resolution, samples_per_generator, num_generator, use):
+SEED_OFFSETS = {"training": 0, "validation": 100, "test": 300}
+
+
+def start_data_generator(
+    resolution, samples_per_generator, num_generator, use, out_dir
+):
     print(f"Process {num_generator} has started")
-    if use == "training":
-        np.random.seed(num_generator)
-        Gen = AnalyticalEventGenerator(
-            {
-                "resolutionX": resolution,
-                "resolutionY": resolution,
-                "traction_min": 0,
-                "traction_max": 3000,
-                "nu": 0.5,
-                "num_generator": num_generator,
-            }
-        )
-        Gen.generate(samples_per_generator)
-    elif use == "validation":
-        np.random.seed(100 + num_generator)
-        Gen = AnalyticalEventGenerator(
-            {
-                "resolutionX": resolution,
-                "resolutionY": resolution,
-                "traction_min": 0,
-                "traction_max": 3000,
-                "nu": 0.5,
-                "num_generator": num_generator,
-            }
-        )
-        Gen.generate(samples_per_generator)
-    elif use == "test":
-        np.random.seed(300 + num_generator)
-        Gen = AnalyticalEventGenerator(
-            {
-                "resolutionX": resolution,
-                "resolutionY": resolution,
-                "traction_min": 0,
-                "traction_max": 3000,
-                "nu": 0.5,
-                "num_generator": num_generator,
-            }
-        )
-        Gen.generate(samples_per_generator)
+    np.random.seed(SEED_OFFSETS[use] + num_generator)
+    Gen = AnalyticalEventGenerator(
+        {
+            "resolutionX": resolution,
+            "resolutionY": resolution,
+            "traction_min": 0,
+            "traction_max": 500,
+            "nu": 0.49,
+            "num_generator": num_generator,
+            "out_dir": out_dir,
+        }
+    )
+    Gen.generate(samples_per_generator)
 
 
-def aggregate_dspl_hdf5_files(resolution):
-    with h5py.File(
-        "/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/allDisplacements_final_max5000.h5",
-        "w",
-    ) as f_dst:
-        h5files = [
-            f
-            for f in os.listdir(
-                "/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/"
-            )
-            if f.startswith("dspl")
-        ]
-        h5files.sort()
+def aggregate_hdf5_files(out_dir, prefix, name, key):
+    h5files = sorted(f for f in os.listdir(out_dir) if f.startswith(prefix))
 
-        dset = f_dst.create_dataset(
-            "dspl", shape=(20, 150, resolution, resolution, 2), dtype="f8"
-        )
+    with h5py.File(f"{out_dir}/{h5files[0]}", "r") as f_src:
+        shape = f_src["data"].shape
+
+    with h5py.File(f"{out_dir}/{name}", "w") as f_dst:
+        dset = f_dst.create_dataset(key, shape=(len(h5files),) + shape, dtype="f8")
 
         for i, filename in enumerate(h5files):
             print(filename)
-            with h5py.File(
-                f"/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/{filename}"
-            ) as f_src:
+            with h5py.File(f"{out_dir}/{filename}", "r") as f_src:
                 dset[i] = f_src["data"]
 
 
-def aggregate_trac_hdf5_files(resolution):
-    with h5py.File(
-        "/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/allTractions_final_max5000.h5",
-        "w",
-    ) as f_dst:
-        h5files = [
-            f
-            for f in os.listdir(
-                "/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/"
-            )
-            if f.startswith("trac")
-        ]
-        h5files.sort()
-
-        dset = f_dst.create_dataset(
-            "trac", shape=(20, 150, resolution, resolution, 3), dtype="f8"
-        )
-
-        for i, filename in enumerate(h5files):
-            print(filename)
-            with h5py.File(
-                f"/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/max5000/{filename}"
-            ) as f_src:
-                dset[i] = f_src["data"]
-
-
-def generate_data_in_parallel(resolution, samples, num_processes, use):
+def generate_data_in_parallel(resolution, samples, num_processes, use, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
     pool = mp.Pool(processes=num_processes)
     samples_per_generator = samples // num_processes
-    for i in range(1, num_processes + 1):
+    results = [
         pool.apply_async(
-            start_data_generator, args=(resolution, samples_per_generator, i, use)
+            start_data_generator,
+            args=(resolution, samples_per_generator, i, use, out_dir),
         )
+        for i in range(1, num_processes + 1)
+    ]
     pool.close()
     pool.join()
+    for result in results:
+        result.get()  # re-raise errors from worker processes
 
 
-# generate_data_in_parallel(resolution=104, samples=3000,  num_processes=20, use='validation')
-aggregate_dspl_hdf5_files(resolution=104)
-aggregate_trac_hdf5_files(resolution=104)
+def main():
+    parser = argparse.ArgumentParser(
+        description="Generate artificial displacement and traction fields"
+    )
+    parser.add_argument(
+        "--data_dir",
+        type=str,
+        default="data",
+        help="Output is written to <data_dir>/<use>/",
+    )
+    parser.add_argument(
+        "--use",
+        type=str,
+        choices=["training", "validation", "test"],
+        default="test",
+        help="Data split, determines the random seeds",
+    )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=100,
+        help="Total number of samples "
+        "(thesis: 25000 training, 3000 validation, 100 test)",
+    )
+    parser.add_argument(
+        "--processes",
+        type=int,
+        default=10,
+        help="Number of parallel generator processes",
+    )
+    parser.add_argument(
+        "--resolution",
+        type=int,
+        default=104,
+        help="Side length of the square displacement and traction fields",
+    )
+    args = parser.parse_args()
+
+    out_dir = Path(args.data_dir) / args.use
+    generate_data_in_parallel(
+        resolution=args.resolution,
+        samples=args.samples,
+        num_processes=args.processes,
+        use=args.use,
+        out_dir=out_dir,
+    )
+    aggregate_hdf5_files(out_dir, "dspl", "allDisplacements.h5", "dspl")
+    aggregate_hdf5_files(out_dir, "trac", "allTractions.h5", "trac")
+
+
+if __name__ == "__main__":
+    main()
