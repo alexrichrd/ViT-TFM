@@ -1,19 +1,18 @@
 # Data
 
-The directory should have the following structure
+Everything except ```cells/MLData001.mat``` has to be generated or downloaded. The directory should have the following structure:
 ```
 data/
 ├── training/     allDisplacements.h5, allTractions.h5    (synthetic)
 ├── validation/   allDisplacements.h5, allTractions.h5    (synthetic)
 ├── test/         allDisplacements.h5, allTractions.h5    (synthetic)
 ├── cells/        MLData001.mat                           (experimental)
-└── bfftc/        *_input.mat, *_output.mat               (synthetic, created in MATLAB)
+└── bfftc/        *_input.mat, *_output.mat               (exchange with MATLAB)
 ```
 
 ## Synthetic data
 
-Pairs of dimensionless displacement and traction fields are generated based on the algorithm implemented in 
-<https://gitlab.tu-dortmund.de/cmt/kierfeld/mltfm>. Each sample consists of 10 to 50
+Pairs of dimensionless displacement and traction fields are generated based on the algorithm implemented in <https://gitlab.tu-dortmund.de/cmt/kierfeld/mltfm>. Each sample consists of 10 to 50
 circular traction patches and the analytical solution for the resulting substrate displacement on a 104 x 104 grid.
 Example use:
 
@@ -29,6 +28,8 @@ The resulting files contain one block per process:
 | --- | --- | --- |
 | `allDisplacements.h5` | `dspl` | `(processes, samples per process, 104, 104, 2)` |
 | `allTractions.h5` | `trac` | `(processes, samples per process, 104, 104, 3)` |
+
+The third channel of the traction fields holds the index of the traction patch a grid point belongs to, with 0 indicating background.
 
 
 ## Experimental data
