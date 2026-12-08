@@ -297,7 +297,7 @@ def generate_data_in_parallel(resolution, samples, num_processes, use, out_dir):
     pool.close()
     pool.join()
     for result in results:
-        result.get()  # re-raise errors from worker processes
+        result.get()
 
 
 def main():
