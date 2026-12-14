@@ -66,7 +66,7 @@ def get_unet(input_img, n_filters=10, dropout=0.1, batchnorm=True):
     model = Model(inputs=[input_img], outputs=[outputs])
     return model
 
-'''
+
 # Prepare training and validation dataset
 # Train
 np.random.seed(1)
@@ -136,23 +136,12 @@ with tf.device("CPU"):
 unet.compile(optimizer=Adagrad(), loss=MeanSquaredError())
 print(unet.summary())
 
-#optimizer=tf.keras.optimizers.Adam(amsgrad=True, global_clipnorm=0.9, learning_rate=5e-3, weight_decay=5e-4)
-
 checkpoint_filepath = 'CNN_noisy_final-{:%Y-%b-%d %H:%M:%S}_checkpoint.h5'.format(datetime.now())
 model_checkpoint_callback = ModelCheckpoint(
     filepath=checkpoint_filepath,
     monitor='val_loss',
     save_best_only=True)
 early_stopping = EarlyStopping(monitor='val_loss', patience=50, verbose=1)
-
-#def scheduler(epoch, lr):
-#    if epoch % 250 == 0 and epoch > 1:
-#        print(f'new learning rate: {lr * 0.1}')
-#        return lr * 0.1
-#    else:
-#        return lr
-
-#scheduler_callback = tf.keras.callbacks.LearningRateScheduler(scheduler)
 
 history = unet.fit(train,
                    epochs=5000,
@@ -166,5 +155,4 @@ with open('history.pkl', 'wb') as f:
 
 NAME = "CNN_noisy-{:%Y-%b-%d %H:%M:%S}".format(datetime.now())
 unet.save(f'{NAME}.h5')
-'''
 
