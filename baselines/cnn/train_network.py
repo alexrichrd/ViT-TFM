@@ -75,7 +75,7 @@ noise_percentage = 0.005
 
 with tf.device("CPU"):
     dspl_train = np.array(h5py.File(
-        '/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Training data/resolution_104/allDisplacements.h5', 'r')['dspl'], dtype="float32")
+        'data/training/allDisplacements.h5', 'r')['dspl'], dtype="float32")
     dspl_train_full = np.moveaxis(np.concatenate([dspl_train[i] for i in range(dspl_train.shape[0])], axis=0), 3, 1)
     del dspl_train
 
@@ -90,7 +90,7 @@ with tf.device("CPU"):
     print(f'X_train_full.shape is {X_train.shape}')
 
     trac_train = np.array(
-        h5py.File('/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Training data/resolution_104/allTractions.h5','r')['trac'], dtype="float32")
+        h5py.File('data/training/allTractions.h5','r')['trac'], dtype="float32")
     trac_train_full = np.moveaxis(np.concatenate([trac_train[i] for i in range(trac_train.shape[0])], axis=0), 3, 1)
     del trac_train
     Y_train = np.moveaxis(trac_train_full, 1, 3)
@@ -98,9 +98,9 @@ with tf.device("CPU"):
 
 
     dspl_val = np.array(h5py.File(
-        '/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/allDisplacements.h5', 'r')['dspl'], dtype="float32")
+        'data/validation/allDisplacements.h5', 'r')['dspl'], dtype="float32")
     trac_val = np.array(
-        h5py.File('/home/alexrichard/PycharmProjects/UQ_DL-TFM/ViT-TFM/data/Validation data/resolution_104/allTractions.h5',
+        h5py.File('data/validation/allTractions.h5',
                   'r')['trac'], dtype="float32")
     dspl_val_full = np.moveaxis(np.concatenate([dspl_val[i] for i in range(dspl_val.shape[0])], axis=0), 3, 1)
     del dspl_val
@@ -133,7 +133,6 @@ with tf.device("CPU"):
     train = train.batch(batch_size=132)
     validate = tf.data.Dataset.from_tensor_slices((X_val, Y_val[:, :, :, 0:2])).batch(batch_size=132)
 
-#loaded_model = load_model('/home/alexrichard/PycharmProjects/UQ_DL-TFM/mltfm/CNN_noisy-2023-Mar-21 16:57:44.h5')
 unet.compile(optimizer=Adagrad(), loss=MeanSquaredError())
 print(unet.summary())
 
