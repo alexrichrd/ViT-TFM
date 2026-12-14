@@ -45,3 +45,8 @@ The complete data set is available at <https://cmu.app.box.com/s/n34hbfopwa3r6rf
 | --- | --- |
 | `dspl` | displacement field, shape `(104, 104, 2)` |
 | `brdx`, `brdy` | coords of the cell border |
+
+## BFFTC
+
+The notebooks write the displacement fields for Bayesian Fourier transform traction cytometry to `bfftc/*_input.mat`.
+The Matlab script `baselines/bfftc/run_bfftc.m` turns them into `bfftc/*_output.mat`.
