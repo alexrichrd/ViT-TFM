@@ -1,8 +1,8 @@
-% BFFTC for the displacement fields that the notebooks write to data/bfftc.
+% BFTTC for the displacement fields that the notebooks write to data/bfttc.
 % Based on Easy_to_use_TFM_script_example.m from
 % https://github.com/CellMicroMechanics/Easy-to-use_TFM_package, which has to be on the MATLAB path.
 
-data_dir = fullfile(fileparts(fileparts(fileparts(mfilename('fullpath')))), 'data', 'bfftc');
+data_dir = fullfile(fileparts(fileparts(fileparts(mfilename('fullpath')))), 'data', 'bfttc');
 files = dir(fullfile(data_dir, '*_input.mat'));
 
 for f = 1:length(files)
