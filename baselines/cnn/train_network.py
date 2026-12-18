@@ -1,3 +1,5 @@
+# U-Net of Kratz et al., based on train_unet.py from https://gitlab.tu-dortmund.de/cmt/kierfeld/mltfm
+# and adapted to the data of this repo.
 import pickle
 from datetime import datetime
 
